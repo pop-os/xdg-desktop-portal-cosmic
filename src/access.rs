@@ -142,46 +142,32 @@ pub(crate) struct AccessDialogArgs {
 
 impl AccessDialogArgs {
     pub(crate) fn get_surface(&mut self) -> cosmic::Task<cosmic::Action<crate::app::Msg>> {
-        if self.options.modal.unwrap_or_default() {
-            // create a modal surface
-            let (id, task) = window::open(window::Settings {
-                resizable: false,
-                ..Default::default()
-            });
-            self.access_id = id;
-            task.discard()
-        } else {
-            // create a layer surface
-            let id = window::Id::unique();
-            self.access_id = id;
-            cosmic::surface::surface_task::<crate::app::Msg>(
-                cosmic::surface::action::simple_layer_shell::<crate::app::Msg>(
-                    Default::default,
-                    move || {
-                        SctkLayerSurfaceSettings {
-                        id,
-                        layer: cosmic_client_toolkit::sctk::shell::wlr_layer::Layer::Top,
-                        keyboard_interactivity:
-                            cosmic_client_toolkit::sctk::shell::wlr_layer::KeyboardInteractivity::OnDemand,
-                        input_zone: None,
-                        anchor: cosmic_client_toolkit::sctk::shell::wlr_layer::Anchor::empty(),
-                        output: IcedOutput::Active,
-                        namespace: "access portal".to_string(),
-                        ..Default::default()
-                    }
-                    },
-                    None::<fn() -> cosmic::Element<'static, cosmic::Action<crate::app::Msg>>>,
-                ),
-            )
-        }
+        // `options.modal` is ignored for now, the toplevel-window path rendered a broken, unclickable dialog
+        let id = window::Id::unique();
+        self.access_id = id;
+        cosmic::surface::surface_task::<crate::app::Msg>(
+            cosmic::surface::action::simple_layer_shell::<crate::app::Msg>(
+                Default::default,
+                move || {
+                    SctkLayerSurfaceSettings {
+                    id,
+                    layer: cosmic_client_toolkit::sctk::shell::wlr_layer::Layer::Top,
+                    keyboard_interactivity:
+                        cosmic_client_toolkit::sctk::shell::wlr_layer::KeyboardInteractivity::OnDemand,
+                    input_zone: None,
+                    anchor: cosmic_client_toolkit::sctk::shell::wlr_layer::Anchor::empty(),
+                    output: IcedOutput::Active,
+                    namespace: "access portal".to_string(),
+                    ..Default::default()
+                }
+                },
+                None::<fn() -> cosmic::Element<'static, cosmic::Action<crate::app::Msg>>>,
+            ),
+        )
     }
 
     pub(crate) fn destroy_surface(&self) -> cosmic::Task<cosmic::Action<crate::app::Msg>> {
-        if self.options.modal.unwrap_or_default() {
-            window::close(self.access_id)
-        } else {
-            destroy_layer_surface(self.access_id)
-        }
+        destroy_layer_surface(self.access_id)
     }
 }
 
