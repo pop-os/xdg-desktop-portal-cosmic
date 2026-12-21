@@ -160,7 +160,7 @@ impl ScreencastThread {
                 cursor_mode,
                 thread_stop_tx_clone,
             ) {
-                Ok((loop_, _stream, _listener, _context, node_id_rx)) => {
+                Ok((loop_, stream, _listener, _context, node_id_rx)) => {
                     if tx.send(Ok(node_id_rx)).is_err() {
                         return;
                     }
@@ -169,6 +169,9 @@ impl ScreencastThread {
                         weak_loop.upgrade().unwrap().quit();
                     });
                     loop_.run();
+                    if let Err(err) = stream.disconnect() {
+                        tracing::error!("failed to disconnect pipewire stream: {}", err);
+                    }
                 }
                 Err(err) => {
                     let _ = tx.send(Err(err));
@@ -540,8 +543,6 @@ impl StreamData {
     fn process(&mut self, stream: &Stream) {
         if self.session.is_stopped() {
             let _ = self.thread_stop_tx.send(());
-            // TODO: Causes segfault
-            // let _ = stream.disconnect();
         }
 
         if let Some((_, stream)) = &mut self.cursor_session {
