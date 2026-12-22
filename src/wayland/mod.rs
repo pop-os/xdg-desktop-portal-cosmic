@@ -609,14 +609,18 @@ impl WaylandHelper {
             );
         }
         // XXX use create
-        params.create_immed(
+        let buffer = params.create_immed(
             dmabuf.width as i32,
             dmabuf.height as i32,
             dmabuf.format as u32,
             zwp_linux_buffer_params_v1::Flags::empty(),
             &self.inner.qh,
             (),
-        )
+        );
+
+        params.destroy();
+
+        buffer
     }
 }
 
