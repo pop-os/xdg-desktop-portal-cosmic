@@ -20,7 +20,7 @@ use futures::stream::{FuturesOrdered, Stream, StreamExt};
 use std::collections::HashMap;
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::{wl_buffer, wl_output, wl_pointer, wl_seat, wl_shm, wl_shm_pool};
@@ -186,26 +186,12 @@ struct SessionState {
 struct SessionInner {
     wayland_helper: WaylandHelper,
     capture_session: CaptureSession,
-    condvar: Condvar,
-    state: Mutex<SessionState>,
+    state: Arc<Mutex<SessionState>>,
 }
 
 pub struct Session(Arc<SessionInner>);
 
 impl Session {
-    pub fn for_session(session: &CaptureSession) -> Option<Self> {
-        session.data::<SessionData>()?.session.upgrade().map(Self)
-    }
-
-    fn update<F: FnOnce(&mut SessionState)>(&self, f: F) {
-        let mut state = self.0.state.lock().unwrap();
-        f(&mut state);
-        for waker in std::mem::take(&mut state.wakers) {
-            waker.wake();
-        }
-        self.0.condvar.notify_all();
-    }
-
     /// Wait for the `Formats` to be sent from the compositor for the stream, and run
     /// a callback with the state mutex locked.
     ///
@@ -430,35 +416,33 @@ impl WaylandHelper {
     }
 
     pub fn capture_source_session(&self, source: CaptureSource, overlay_cursor: bool) -> Session {
-        Session(Arc::new_cyclic(|weak_session| {
-            let options = if overlay_cursor {
-                CaptureOptions::PaintCursors
-            } else {
-                CaptureOptions::empty()
-            };
-            // Unwrap: cosmic-comp should always support this capture
-            let capture_session = self
-                .inner
-                .capturer
-                .create_session(
-                    &source,
-                    options,
-                    &self.inner.qh,
-                    SessionData {
-                        session: weak_session.clone(),
-                        session_data: Default::default(),
-                    },
-                )
-                .unwrap();
+        let options = if overlay_cursor {
+            CaptureOptions::PaintCursors
+        } else {
+            CaptureOptions::empty()
+        };
+        let state = Arc::new(Mutex::new(SessionState::default()));
+        // Unwrap: cosmic-comp should always support this capture
+        let capture_session = self
+            .inner
+            .capturer
+            .create_session(
+                &source,
+                options,
+                &self.inner.qh,
+                SessionData {
+                    state: state.clone(),
+                    session_data: Default::default(),
+                },
+            )
+            .unwrap();
 
-            self.inner.conn.flush().unwrap();
+        self.inner.conn.flush().unwrap();
 
-            SessionInner {
-                wayland_helper: self.clone(),
-                capture_session,
-                condvar: Condvar::new(),
-                state: Default::default(),
-            }
+        Session(Arc::new(SessionInner {
+            wayland_helper: self.clone(),
+            capture_session,
+            state,
         }))
     }
 
@@ -720,9 +704,9 @@ impl ScreencopyHandler for AppData {
         session: &CaptureSession,
         formats: &Formats,
     ) {
-        if let Some(session) = Session::for_session(session) {
-            session.update(|data| {
-                data.formats = Some(formats.clone());
+        if let Some(data) = session.data::<SessionData>() {
+            data.update(|state| {
+                state.formats = Some(formats.clone());
             });
         } else if let Some(data) = session.data::<CursorCaptureSessionData>() {
             *data.formats.lock().unwrap() = Some(formats.clone());
@@ -734,9 +718,9 @@ impl ScreencopyHandler for AppData {
     }
 
     fn stopped(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, session: &CaptureSession) {
-        if let Some(session) = Session::for_session(session) {
-            session.update(|data| {
-                data.stopped = true;
+        if let Some(data) = session.data::<SessionData>() {
+            data.update(|state| {
+                state.stopped = true;
             });
         }
         // TODO signal users of session in some way?
@@ -963,8 +947,20 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for AppData {
 }
 
 struct SessionData {
-    session: Weak<SessionInner>,
+    // Shared with `SessionInner`, not reached through it: Events are dispatched on another thread
+    // and can arrive before the `Session` they belong to is constructed.
+    state: Arc<Mutex<SessionState>>,
     session_data: ScreencopySessionData,
+}
+
+impl SessionData {
+    fn update<F: FnOnce(&mut SessionState)>(&self, f: F) {
+        let mut state = self.state.lock().unwrap();
+        f(&mut state);
+        for waker in std::mem::take(&mut state.wakers) {
+            waker.wake();
+        }
+    }
 }
 
 impl ScreencopySessionDataExt for SessionData {
