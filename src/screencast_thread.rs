@@ -414,6 +414,9 @@ impl StreamData {
                     return;
                 }
             }
+        } else {
+            // A format without a modifier takes shm buffers, whatever was negotiated before.
+            self.modifier = None;
         }
 
         tracing::info!("modifier fixated. Setting other params.");
